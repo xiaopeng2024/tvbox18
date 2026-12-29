@@ -2,7 +2,7 @@
   "sites": [
     {
       "key": "stripchat",
-      "name": "Stripchat",
+      "name": "ST站在线直播-翻墙",
       "type": 3,
       "api": "./js/stripchat.js",
       "searchable": 1,
