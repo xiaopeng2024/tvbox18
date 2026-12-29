@@ -1,10 +1,14 @@
-// 大肥鱼短剧 xiaobingduanju.com TVBox JS 源 v5 (tvbox18) 源名=网站名
+// 大肥鱼短剧 xiaobingduanju.com TVBox JS 源 v6 (tvbox18) 源名=网站名
 // v5 封面解密: 真机封面是 AES-ECB/Pkcs7 加密字节 (diag magic=199,68 与
 // 明文封面加密样本首字节完全一致), 助手出口拿到的是明文 JPEG 故一直没
 // 发现。算法实证于站点前端 worker chunk: CryptoJS AES.decrypt ECB Pkcs7,
 // key=Utf8.parse(img_key), img_key 由 /api/v1/merchant_dictionary/list
 // ?key=img_key 公开下发 (用户抓包实证), 运行时现取缓存不写死。
-// 分类按网站排版: 成人短剧(子类+排序) / 排行榜(当日/本周/近15日/本月) / 搜索页(标签+排序)
+// v6 分类按用户指定+网站排版: 首页(每日推荐/每日更新/家庭禁忌/熟女人妻/都市情感/
+// 调教支配/古装仙侠/重生穿越/男男频道/其他爽剧 十小类) / 搜索页(不变) /
+// 排行榜(今日热播/口碑精选/本站观看榜 + 当日/本周/近15日/本月) /
+// 聚合页(本期专题 都市情感/古装风云/仙侠奇遇/绝境求生, page_config 热词模块) /
+// 刷剧(/feed swipe-feed 游标流). 备用域名 dafeiyu18.com 主站优先自动兜底.
 // 封面走壳本地代理+异步预取缓存 (对齐 aptv)。v3 修真机不出图:
 // v2 用 atob() 解 base64 验魔数, 壳 QuickJS 无 atob/btoa (aptv 一直纯JS解码),
 // 每张封面都在 imgFromB64 抛错变占位图; 改纯JS解码(只解头部验魔数),
@@ -16,7 +20,8 @@
 // 规矩: 静态零请求home / pagecount=999 / 失败诊断项 / search≤5s quick回空 / player≤10s / proxy恒200同步
 import {dual, http, httpFull, isLegacy} from "../lib/dual.js";
 
-const HOSTS = ["https://xiaobingduanju.com", "https://www.xiaobingduanju.com"];
+const HOSTS = ["https://xiaobingduanju.com", "https://www.xiaobingduanju.com",
+    "https://dafeiyu18.com", "https://www.dafeiyu18.com"];
 const UA = "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Mobile Safari/537.36";
 let goodHost = HOSTS[0];
 const PAGE_SIZE = 30;
@@ -33,6 +38,15 @@ const SUBS = [
     ["全部短剧", "6b233729dec23bf20707fae0"],
     ["大肥鱼精选", "6b28f96130b12e61a7f8f63c"]
 ];
+// 首页十小类 (用户指定顺序): 每日推荐/每日更新走 page_config 首页模块 source_rids,
+// 其余八类走成人短剧子类 level2 (与 custom_section more_menu_id 一致)
+const HOME_SUBS = [
+    ["每日推荐", "rec"], ["每日更新", "upd"]
+].concat(SUBS.slice(0, 8));
+const RANK_BOARDS = [
+    ["今日热播", "hottest"], ["口碑精选", "most_liked"], ["本站观看榜", "most_watched"]
+];
+const AGG_TOPICS = ["全部专题", "都市情感", "古装风云", "仙侠奇遇", "绝境求生"];
 const TAGS = [
     ["全部", ""], ["大肥鱼精选", "t4661193327853295708"], ["AI短剧", "s2413"],
     ["红豆短剧", "s2738"], ["后入", "s2662"], ["无套内射", "s2669"],
@@ -51,20 +65,26 @@ const SORTS = [
     {n: "收藏最多", v: "most_collected"}
 ];
 const CLASSES = [
-    {type_id: "duanju", type_name: "成人短剧"},
+    {type_id: "home", type_name: "首页"},
+    {type_id: "search", type_name: "搜索页"},
     {type_id: "rank", type_name: "排行榜"},
-    {type_id: "search", type_name: "搜索页"}
+    {type_id: "aggregate", type_name: "聚合页"},
+    {type_id: "feed", type_name: "刷剧"}
 ];
 const FILTERS = {
-    "duanju": [
-        {key: "sub", name: "类型", value: SUBS.map(function (s) { return {n: s[0], v: s[1]}; })},
+    "home": [
+        {key: "sub", name: "标签", value: HOME_SUBS.map(function (s) { return {n: s[0], v: s[1]}; })},
         {key: "sort", name: "排序", value: SORTS}
     ],
     "rank": [
-        {key: "period", name: "榜单", value: [
+        {key: "board", name: "标签", value: RANK_BOARDS.map(function (b) { return {n: b[0], v: b[1]}; })},
+        {key: "period", name: "排序", value: [
             {n: "当日", v: "5"}, {n: "本周", v: "1"},
             {n: "近15日", v: "6"}, {n: "本月", v: "2"}
         ]}
+    ],
+    "aggregate": [
+        {key: "topic", name: "专题", value: AGG_TOPICS.map(function (t) { return {n: t, v: t}; })}
     ],
     "search": [
         {key: "tag", name: "标签", value: TAGS.map(function (t) { return {n: t[0], v: t[1]}; })},
@@ -601,14 +621,95 @@ async function fetchEpisodes(resourceId, budgetMs) {
     return eps;
 }
 
+
+// 按 source_rids 取指定片单并按配置顺序排 (首页每日推荐/更新、聚合专题)
+async function fetchByRids(rids, budgetMs) {
+    const data = await api("/api/v1/content/list",
+        {content_type: 1, page: 1, page_size: Math.max(30, rids.length),
+         resource_ids: rids.join(",")}, budgetMs || 8000);
+    const byRid = {};
+    (data.list || []).forEach(function (it) { byRid[it.resource_id] = it; });
+    const ordered = rids.map(function (r) { return byRid[r]; })
+        .filter(function (x) { return !!x; });
+    const list = ordered.map(toItem).filter(function (x) { return x.vod_id && x.vod_name; });
+    prefetchCovers(list);
+    return list;
+}
+async function fetchHomeModule(title, budgetMs) {
+    const data = await api("/api/v1/page_config/get", {page_key: "home"}, budgetMs || 6000);
+    const mods = (((data.config || {}).recommend_fixed || {}).modules || [])
+        .filter(function (m) { return m.enabled && m.title === title; });
+    let rids = [];
+    mods.forEach(function (m) {
+        (m.type_groups || []).forEach(function (g) {
+            if (Number(g.content_type) === 1) rids = rids.concat(g.source_rids || []);
+        });
+        if (!rids.length) rids = rids.concat(m.source_rids || []);
+    });
+    if (!rids.length) throw new Error("首页模块无片单: " + title);
+    return fetchByRids(rids, 8000);
+}
+async function fetchAggregate(topic, budgetMs) {
+    const deadline = Date.now() + (budgetMs || 9000);
+    let period = "";
+    try {
+        const pd = await api("/api/v1/page_config/periods",
+            {page_key: "aggregate"}, Math.min(4000, deadline - Date.now()));
+        period = (pd.periods || [])[0] || "";
+    } catch (e) {}
+    const params = {page_key: "aggregate"};
+    if (period) params.period = period;
+    const data = await api("/api/v1/page_config/get", params,
+        Math.max(2000, deadline - Date.now()));
+    const mods = (((data.config || {}).hot_word_module || {}).modules || [])
+        .filter(function (m) { return m.enabled !== false; });
+    if (!mods.length) throw new Error("聚合页无专题模块");
+    let rids = [];
+    if (topic && topic !== "全部专题") {
+        const hit = mods.filter(function (m) { return m.name === topic; })[0];
+        rids = hit ? (hit.source_rids || []) : [];
+        if (!rids.length) mods.forEach(function (m) { rids = rids.concat(m.source_rids || []); });
+    } else {
+        mods.forEach(function (m) { rids = rids.concat(m.source_rids || []); });
+    }
+    if (!rids.length) throw new Error("聚合专题无片单");
+    return fetchByRids(rids, Math.max(2000, deadline - Date.now()));
+}
+// 刷剧 swipe-feed 游标流: 模块内缓存游标链, 壳重建时从头迭代到目标页
+const feedCursors = [""];
+async function fetchFeed(page, budgetMs) {
+    const deadline = Date.now() + (budgetMs || 9000);
+    let cursor = feedCursors[Math.min(page - 1, feedCursors.length - 1)] || "";
+    let curPage = feedCursors.length - 1 >= page - 1 ? page : feedCursors.length;
+    if (curPage < 1) { curPage = 1; cursor = ""; }
+    while (true) {
+        const remain = deadline - Date.now();
+        if (remain < 900) throw new Error("刷剧加载超时");
+        const params = {page_size: PAGE_SIZE};
+        if (cursor) params.cursor = cursor;
+        const data = await api("/api/v1/content/swipe-feed", params, remain);
+        const list = (data.list || []).map(toItem)
+            .filter(function (x) { return x.vod_id && x.vod_name; });
+        const next = data.next_cursor || "";
+        if (next) feedCursors[curPage] = next;
+        if (curPage >= page) {
+            prefetchCovers(list);
+            return {list: list, hasMore: !!next};
+        }
+        if (!next) return {list: [], hasMore: false};
+        cursor = next;
+        curPage++;
+    }
+}
+
 const logic = {
     async homeContent() {
         return {class: CLASSES, filters: FILTERS};
     },
     async homeVideoContent() {
         try {
-            const r = await fetchList({level2: SUBS[8][1], sort: "latest"}, 1, 7000);
-            return {list: r.list};
+            const list = await fetchHomeModule("每日推荐", 7000);
+            return {list: list};
         } catch (e) { return {list: [diagItem("主页", e)]}; }
     },
     async categoryContent(tid, pg, filter, extend) {
@@ -619,8 +720,11 @@ const logic = {
             if (tid === "rank") {
                 const period = ["5", "1", "6", "2"].indexOf(String(ext.period)) >= 0
                     ? String(ext.period) : "5";
+                const board = RANK_BOARDS.some(function (b) { return b[1] === ext.board; })
+                    ? ext.board : "hottest";
                 const data = await api("/api/v1/content/ranking",
-                    {content_type: 1, page: page, page_size: PAGE_SIZE, period: period}, 8000);
+                    {content_type: 1, page: 1, page_size: PAGE_SIZE,
+                     period: period, sort: board}, 8000);
                 const list = (data.list || []).map(toItem)
                     .filter(function (x) { return x.vod_id && x.vod_name; });
                 prefetchCovers(list);
@@ -629,13 +733,36 @@ const logic = {
                     limit: PAGE_SIZE, total: list.length};
                 return {list: list, page: 1, pagecount: 1,
                     limit: PAGE_SIZE, total: list.length};
+            } else if (tid === "aggregate") {
+                const topic = AGG_TOPICS.indexOf(ext.topic) >= 0 ? ext.topic : "全部专题";
+                const list = await fetchAggregate(topic, 9000);
+                if (page > 1) return {list: [], page: page, pagecount: 1,
+                    limit: PAGE_SIZE, total: list.length};
+                return {list: list, page: 1, pagecount: 1,
+                    limit: PAGE_SIZE, total: list.length};
+            } else if (tid === "feed") {
+                const fr = await fetchFeed(page, 9000);
+                if (!fr.list.length && page === 1) throw new Error("刷剧空列表");
+                return {list: fr.list, page: page,
+                    pagecount: fr.hasMore ? 999 : page, limit: PAGE_SIZE,
+                    total: fr.hasMore ? 999 * PAGE_SIZE : fr.list.length};
             } else if (tid === "search") {
                 const params = {sort: ext.sort || "latest"};
                 const tag = TAGS.some(function (t) { return t[1] === ext.tag; }) ? ext.tag : "";
                 if (tag) params[tag.charAt(0) === "t" ? "tag_ids" : "source_tag_ids"] = tag.slice(1);
                 r = await fetchList(params, page, 8000);
             } else {
-                const sub = SUBS.some(function (s) { return s[1] === ext.sub; }) ? ext.sub : SUBS[0][1];
+                // 首页十小类; 旧 duanju tid 兼容落到家庭禁忌
+                const sub = HOME_SUBS.some(function (x) { return x[1] === ext.sub; })
+                    ? ext.sub : "rec";
+                if (sub === "rec" || sub === "upd") {
+                    const list = await fetchHomeModule(
+                        sub === "rec" ? "每日推荐" : "每日更新", 8000);
+                    if (page > 1) return {list: [], page: page, pagecount: 1,
+                        limit: PAGE_SIZE, total: list.length};
+                    return {list: list, page: 1, pagecount: 1,
+                        limit: PAGE_SIZE, total: list.length};
+                }
                 r = await fetchList({level2: sub, sort: ext.sort || "latest"}, page, 8000);
             }
             if (!r.list.length && page === 1) throw new Error("分类空列表");
