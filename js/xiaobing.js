@@ -1,9 +1,9 @@
-// 大肥鱼短剧 xiaobingduanju.com TVBox JS 源 v3 (tvbox18) 源名=网站名
+// 大肥鱼短剧 xiaobingduanju.com TVBox JS 源 v4 (tvbox18) 源名=网站名
 // 分类按网站排版: 成人短剧(子类+排序) / 排行榜(当日/本周/近15日/本月) / 搜索页(标签+排序)
 // 封面走壳本地代理+异步预取缓存 (对齐 aptv)。v3 修真机不出图:
 // v2 用 atob() 解 base64 验魔数, 壳 QuickJS 无 atob/btoa (aptv 一直纯JS解码),
 // 每张封面都在 imgFromB64 抛错变占位图; 改纯JS解码(只解头部验魔数),
-// vod_pic 加 cv=3 破图片加载器对 v2 占位图的缓存, 代理失败自动换 http/无Referer 重试,
+// vod_pic 加 cv=4 破图片加载器对 v2 占位图的缓存, 代理失败自动换 http/无Referer 重试,
 // 封面成败计数写进详情简介尾部供截图诊断。
 // Next.js 站, API: /api/v1/content/list|detail|episodes|body, 游客可播
 // 大类 成人短剧, 子类(家庭禁忌..大肥鱼精选)+排序筛选嵌套 (level2=菜单id, sort=)
@@ -93,17 +93,98 @@ function b64ToBytes(b64, maxBytes) {
     }
     return o === out.length ? out : out.subarray(0, o);
 }
-function imgFromB64(b64) {
-    const s = String(b64 || "").replace(/\s+/g, "");
-    if (s.length < 200) throw new Error("cover short len=" + s.length);
+const B64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+function b64EncodeBytes(bytes) {
+    let out = "";
+    for (let i = 0; i < bytes.length; i += 3) {
+        const a = bytes[i] & 255, b = i + 1 < bytes.length ? bytes[i + 1] & 255 : 0,
+            c = i + 2 < bytes.length ? bytes[i + 2] & 255 : 0;
+        out += B64_CHARS.charAt(a >> 2) + B64_CHARS.charAt(((a & 3) << 4) | (b >> 4));
+        out += i + 1 < bytes.length ? B64_CHARS.charAt(((b & 15) << 2) | (c >> 6)) : "=";
+        out += i + 2 < bytes.length ? B64_CHARS.charAt(c & 63) : "=";
+    }
+    return out;
+}
+function hexOf(bytes, n) {
+    let h = "";
+    for (let i = 0; i < Math.min(n || 16, bytes.length); i++)
+        h += ("0" + (bytes[i] & 255).toString(16)).slice(-2);
+    return h;
+}
+function mimeOfBytes(b) {
+    if (b[0] === 0xff && b[1] === 0xd8) return "image/jpeg";
+    if (b[0] === 0x89 && b[1] === 0x50) return "image/png";
+    if (b[0] === 0x47 && b[1] === 0x49) return "image/gif";
+    if (b[0] === 0x52 && b[1] === 0x49 && b[8] === 0x57) return "image/webp";
+    if (b[0] === 0x42 && b[1] === 0x4d) return "image/bmp";
+    // AVIF/HEIC: ....ftyp<brand>
+    if (b[4] === 0x66 && b[5] === 0x74 && b[6] === 0x79 && b[7] === 0x70) {
+        const brand = String.fromCharCode(b[8], b[9], b[10], b[11]);
+        if (brand.indexOf("avif") === 0 || brand.indexOf("avis") === 0) return "image/avif";
+        if (brand.indexOf("heic") === 0 || brand.indexOf("heix") === 0 ||
+            brand.indexOf("mif1") === 0) return "image/heic";
+    }
+    if (b[0] === 0xff && b[1] === 0x0a) return "image/jxl";
+    return "";
+}
+// v4: 真机 diag magic=199,68 len=122624 (非JPEG头)。buffer:2 在 aptv 上
+// 实证返回 base64 且同款解码器正常, 故内容本身形态不同: 容错处理
+// dataURI/引号/前缀垃圾/base64url/原始字节串/hex/字节数组, 未知格式
+// 不再丢弃变占位图, 直通给图片加载器试 (Glide 能解的格式比魔数表多),
+// 诊断带 head/hex/content-type 供截图定位。
+function imgFromB64(content, headers) {
+    const ct = headers && (headers["content-type"] || headers["Content-Type"]) || "";
+    // 字节数组形态
+    if (content && typeof content === "object" && typeof content.length === "number") {
+        const bytes = [];
+        for (let i = 0; i < content.length; i++) bytes.push(content[i] & 255);
+        if (bytes.length < 200) throw new Error("cover short bytes=" + bytes.length);
+        const mime = mimeOfBytes(bytes) || "image/jpeg";
+        coverStat.last = "bytes hex=" + hexOf(bytes) + " ct=" + ct;
+        return {mime: mime, b64: b64EncodeBytes(bytes)};
+    }
+    let s = String(content || "").trim();
+    if (s.length < 200) throw new Error("cover short len=" + s.length + " head=" + s.slice(0, 24));
+    // 原始字节串 (latin1): 首字节即图片魔数
+    const c0 = s.charCodeAt(0) & 255, c1 = s.charCodeAt(1) & 255;
+    if ((c0 === 0xff && c1 === 0xd8) || (c0 === 0x89 && c1 === 0x50) ||
+        s.slice(0, 3) === "GIF" || s.slice(0, 4) === "RIFF") {
+        const bytes = [];
+        for (let i = 0; i < s.length; i++) bytes.push(s.charCodeAt(i) & 255);
+        coverStat.last = "rawstr hex=" + hexOf(bytes) + " ct=" + ct;
+        return {mime: mimeOfBytes(bytes) || "image/jpeg", b64: b64EncodeBytes(bytes)};
+    }
+    const dm = s.match(/^data:[^;,]*;base64,/i);
+    if (dm) s = s.slice(dm[0].length);
+    if (s.charAt(0) === '"' && s.charAt(s.length - 1) === '"') s = s.slice(1, -1);
+    s = s.replace(/\s+/g, "");
+    // hex 形态
+    if (/^[0-9a-fA-F]+$/.test(s) && s.length % 2 === 0 &&
+        /^(ffd8|89504e47|474946|52494646)/i.test(s)) {
+        const bytes = [];
+        for (let i = 0; i < s.length; i += 2) bytes.push(parseInt(s.slice(i, i + 2), 16));
+        coverStat.last = "hex ct=" + ct;
+        return {mime: mimeOfBytes(bytes) || "image/jpeg", b64: b64EncodeBytes(bytes)};
+    }
+    s = s.replace(/-/g, "+").replace(/_/g, "/");
+    // 前缀垃圾后藏着真 base64 签名时切到签名处
+    const sigs = ["/9j/", "iVBORw", "R0lGOD", "UklGR", "Qk0"];
+    let sigAt = -1;
+    for (let i = 0; i < sigs.length; i++) {
+        const at = s.indexOf(sigs[i]);
+        if (at > 0 && at < 512 && (sigAt < 0 || at < sigAt)) sigAt = at;
+    }
+    if (sigAt > 0) s = s.slice(sigAt);
     const b = b64ToBytes(s, 16);
-    let mime = "";
-    if (b[0] === 0xff && b[1] === 0xd8) mime = "image/jpeg";
-    else if (b[0] === 0x89 && b[1] === 0x50) mime = "image/png";
-    else if (b[0] === 0x47 && b[1] === 0x49) mime = "image/gif";
-    else if (b[0] === 0x52 && b[1] === 0x49 && b[8] === 0x57) mime = "image/webp";
-    if (!mime) throw new Error("cover magic " + b[0] + "," + b[1] + " len=" + s.length);
-    return {mime: mime, b64: s};
+    const mime = mimeOfBytes(b);
+    coverStat.last = "head=" + s.slice(0, 24) + " hex=" + hexOf(b) +
+        " len=" + s.length + " ct=" + ct + (mime ? "" : " pass");
+    if (mime) return {mime: mime, b64: s};
+    // 未知魔数但像 base64 大图: 直通试解, 不变占位图
+    if (s.length > 2000 && /^[A-Za-z0-9+/=]+$/.test(s.slice(0, 2000)))
+        return {mime: /^image\//.test(ct) ? ct.split(";")[0] : "image/jpeg", b64: s};
+    throw new Error("cover magic " + b[0] + "," + b[1] + " head=" + s.slice(0, 24) +
+        " hex=" + hexOf(b) + " len=" + s.length + " ct=" + ct);
 }
 function cachePut(url, img) {
     if (!coverCache[url]) coverKeys.push(url);
@@ -111,19 +192,20 @@ function cachePut(url, img) {
     while (coverKeys.length > 300) delete coverCache[coverKeys.shift()];
 }
 const COVER_HEADERS = {"User-Agent": UA, "Referer": "https://xiaobingduanju.com/",
+    "Accept": "image/jpeg,image/png,image/*,*/*;q=0.8", "Accept-Encoding": "identity",
     "Connection": "keep-alive"};
 function picOf(u) {
     u = String(u || "");
     if (!/^https?:\/\//.test(u)) return u;
-    // cv=3 破图片加载器对 v2 占位图的缓存 (Glide 按 URL 缓存解码结果)
+    // cv=4 破图片加载器对 v2 占位图的缓存 (Glide 按 URL 缓存解码结果)
     if (proxyUrlFn) {
-        try { const r = proxyUrlFn({type: "img", url: u, cv: "3"});
+        try { const r = proxyUrlFn({type: "img", url: u, cv: "4"});
             if (typeof r === "string" && r) return r; } catch (e) {}
     }
     let base = "";
     try { if (typeof getProxy === "function") base = getProxy(true); } catch (e) {}
     if (typeof base !== "string" || !base) base = "http://127.0.0.1:9978/proxy?do=js";
-    return base + "&type=img&cv=3&url=" + encodeURIComponent(u);
+    return base + "&type=img&cv=4&url=" + encodeURIComponent(u);
 }
 function prefetchCovers(items) {
     try {
@@ -209,7 +291,7 @@ function coverProxy(params) {
                     const content = typeof res === "string" ? res
                         : (res && res.content != null ? String(res.content)
                             : (res && res.body != null ? String(res.body) : ""));
-                    const img = imgFromB64(content);
+                    const img = imgFromB64(content, res && (res.headers || res.header));
                     cachePut(url, img);
                     coverStat.ok++;
                     return proxyResult(img);
@@ -224,7 +306,7 @@ function coverProxy(params) {
         catch (e) { return Promise.resolve(proxyResult(null)); }
         return Promise.resolve(pending).then(function (content) {
             try {
-                const img = imgFromB64(String(content || ""));
+                const img = imgFromB64(content);
                 cachePut(url, img);
                 coverStat.ok++;
                 return proxyResult(img);
@@ -395,7 +477,7 @@ const logic = {
                 vod_year: String(c.published_at || "").slice(0, 4),
                 vod_area: "", vod_director: "", vod_actor: "",
                 vod_type: tags,
-                vod_content: String(c.description || "") + "\n[封面诊断v3 ok=" + coverStat.ok + " fail=" + coverStat.fail + (coverStat.last ? " last=" + coverStat.last : "") + "]",
+                vod_content: String(c.description || "") + "\n[封面诊断v4 ok=" + coverStat.ok + " fail=" + coverStat.fail + (coverStat.last ? " last=" + coverStat.last : "") + "]",
                 vod_play_from: "在线播放$$$备用",
                 vod_play_url: mk("P") + "$$$" + mk("B")
             }]};
