@@ -1,4 +1,6 @@
-// Stripchat zh.stripchat.com TVBox JS 源 v2 (tvbox18) 源名=网站名
+// Stripchat zh.stripchat.com TVBox JS 源 v3 (tvbox18) 源名=网站名
+// v3: 删男主播/跨性别/直链备用, 加 strips 类 (POST /api/front/models/get-strips
+//   竖屏滑动直播流, 每批3个游标payload+watchedModels, 聚合8批=24/页, 链缓存)
 // API: /api/front/models?primaryTag=girls|couples|men|trans&limit=60&offset=
 //   filterGroupTags=[["tag"]] 筛选; /api/front/v4/models/search/group/username 搜索
 // 播放: edge-hls master _auto.m3u8 解析 #EXT-X-MOUFLON psch/pkey,
@@ -9,7 +11,7 @@ import {dual, http, httpFull, isLegacy} from "../lib/dual.js";
 const HOSTS=["https://zh.stripchat.com","https://stripchat.com","https://zh.stripol.com"];
 const UA="Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36";
 let goodHost=HOSTS[0], lastDiag="";
-const CLASSES=[["女主播","girls"],["情侣","couples"],["男主播","men"],["跨性别","trans"]];
+const CLASSES=[["女主播","girls"],["情侣","couples"],["strips","strips"]];
 const TAGS=[["全部",""],["中国","tagLanguageChinese"],["亚洲","ethnicityAsian"],["日本","tagLanguageJapanese"],["韩国","tagLanguageKorean"],["越南","tagLanguageVietnamese"],["泰国","tagLanguageThai"],["白人","ethnicityWhite"],["拉丁","ethnicityLatino"],["黑人","ethnicityEbony"],["印度","ethnicityIndian"],["新主播","autoTagNew"],["青年","ageYoung"],["VR","autoTagVr"],["互动玩具","autoTagInteractiveToy"],["Cosplay","doCosplay"]];
 const SORTS=[["人气","viewersRating"],["推荐","stripRanking"]];
 function headers(){return {"User-Agent":UA,"Accept":"application/json","Accept-Language":"zh-CN,zh;q=0.9","Accept-Encoding":"identity","Referer":goodHost+"/"};}
@@ -20,6 +22,39 @@ async function api(path,timeout){
       const j=JSON.parse(t); goodHost=h; return j;
     }catch(e){ err=e; lastDiag=h+" "+String(e&&e.message||e).slice(0,80); }
   } throw err||new Error("api fail");
+}
+async function apiPost(path,body,timeout){
+  let err=null; const hosts=[goodHost].concat(HOSTS.filter(h=>h!==goodHost));
+  for(const h of hosts){
+    try{ const t=await http(h+path,{method:"post",body:JSON.stringify(body),
+        headers:Object.assign(headers(),{"Content-Type":"application/json","Origin":h,"Referer":h+"/strips"}),timeout:timeout||5000});
+      const j=JSON.parse(t); goodHost=h; return j;
+    }catch(e){ err=e; lastDiag=h+" "+String(e&&e.message||e).slice(0,80); }
+  } throw err||new Error("api fail");
+}
+// strips 游标链缓存: {page, payload, watched[], pages:{pg:list}}
+let stripsChain=null;
+async function stripsPage(pg){
+  if(pg===1||!stripsChain||pg<stripsChain.page) stripsChain={page:0,payload:null,watched:[],pages:{}};
+  if(stripsChain.pages[pg])return stripsChain.pages[pg];
+  while(stripsChain.page<pg){
+    const list=[],seen={};
+    for(let b=0;b<8;b++){
+      const j=await apiPost("/api/front/models/get-strips",
+        {filterGroupTags:[],primaryTag:"girls",payload:stripsChain.payload,
+         watchedModels:stripsChain.watched,removeShows:true},5000);
+      stripsChain.payload=j.payload||stripsChain.payload;
+      for(const m of (j.models||[])){
+        stripsChain.watched.push({id:m.id,viewTime:0,favorited:false});
+        if(!seen[m.id]){seen[m.id]=1;list.push(toVod(m));}
+      }
+      if(!(j.models||[]).length)break;
+    }
+    stripsChain.page++;
+    stripsChain.pages[stripsChain.page]=list;
+    if(!list.length)break;
+  }
+  return stripsChain.pages[pg]||[];
 }
 function pic(m){ return m.snapshotTimestamp&&m.id?("https://img.doppiocdn.net/thumbs/"+m.snapshotTimestamp+"/"+m.id):(m.previewUrlThumbSmall||m.avatarUrl||""); }
 function toVod(m){
@@ -147,14 +182,20 @@ const logic={
   setProxyUrl(fn){proxyUrlFn=fn;},
   async homeContent(){
     const filters={};
-    for(const c of CLASSES) filters[c[1]]=[
+    for(const c of CLASSES){ if(c[1]==="strips")continue; filters[c[1]]=[
       {key:"tag",name:"标签",value:TAGS.map(t=>({n:t[0],v:t[1]}))},
-      {key:"sort",name:"排序",value:SORTS.map(s=>({n:s[0],v:s[1]}))}];
+      {key:"sort",name:"排序",value:SORTS.map(s=>({n:s[0],v:s[1]}))}]; }
     return {class:CLASSES.map(c=>({type_id:c[1],type_name:c[0]})),filters};
   },
   async homeVideoContent(){ return {list:[]}; },
   async categoryContent(tid,pg,filter,extend){
     pg=parseInt(pg)||1; extend=extend||{};
+    if(tid==="strips"){
+      try{ const list=await stripsPage(pg);
+        if(!list.length)return diag("strips 无数据");
+        return {list,page:pg,pagecount:999,limit:24,total:99999};
+      }catch(e){ return diag("strips 请求失败"); }
+    }
     const limit=60, offset=limit*(pg-1);
     let path="/api/front/models?improveTs=false&removeShows=false&limit="+limit+"&offset="+offset+
       "&primaryTag="+encodeURIComponent(tid)+"&sortBy="+encodeURIComponent(extend.sort||"viewersRating")+
@@ -174,8 +215,8 @@ const logic={
     }catch(e){}
     return {list:[{vod_id:id,vod_name:username,vod_pic:"",vod_remarks:"直播中",
       vod_content:"Stripchat 直播: "+username+(lastDiag?" ["+lastDiag+"]":""),
-      vod_play_from:"Stripchat$$$直链备用",
-      vod_play_url:eps+"$$$直播$"+mid+"|master"}]};
+      vod_play_from:"Stripchat",
+      vod_play_url:eps}]};
   },
   async searchContent(wd,quick,pg){
     try{ const j=await api("/api/front/v4/models/search/group/username?query="+encodeURIComponent(wd)+"&limit=60&primaryTag=girls",4500);
@@ -187,7 +228,6 @@ const logic={
     const parts=String(id||"").split("|");
     const mid=(parts[0]||"").replace(/[^0-9]/g,""), q=parts[1]||"";
     if(!mid)return {parse:0,url:"",msg:"主播已下线或 id 无效"};
-    if(q==="master")return {parse:0,url:masterUrls(mid)[0],header:{"User-Agent":UA}};
     // 预热 variant 缓存, proxy 每次刷新只拉 variant 一条
     const vars=await fetchVariants(mid);
     if(!vars.length)return {parse:0,url:"",msg:"直播地址获取失败,主播可能已下线"};
