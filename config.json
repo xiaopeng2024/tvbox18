@@ -1,1 +1,24 @@
-{"sites": [{"api": "./js/xiaobing.js", "changeable": 1, "filterable": 1, "key": "xiaobing", "name": "大肥鱼短剧", "quickSearch": 1, "searchable": 1, "type": 3}]}
+{
+  "sites": [
+    {
+      "key": "stripchat",
+      "name": "Stripchat",
+      "type": 3,
+      "api": "./js/stripchat.js",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1,
+      "changeable": 1
+    },
+    {
+      "key": "xiaobing",
+      "name": "大肥鱼短剧",
+      "type": 3,
+      "api": "./js/xiaobing.js",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1,
+      "changeable": 1
+    }
+  ]
+}
