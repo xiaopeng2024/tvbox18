@@ -1,9 +1,11 @@
-// 小冰短剧 xiaobingduanju.com TVBox JS 源 v1 (tvbox18)
+// 大肥鱼短剧 xiaobingduanju.com TVBox JS 源 v2 (tvbox18) 源名=网站名
+// 分类按网站排版: 成人短剧(子类+排序) / 排行榜(当日/本周/近15日/本月) / 搜索页(标签+排序)
+// 封面 cdn.kubokjcdn.com 真机直连不出图, 走壳本地代理+异步预取缓存 (对齐 aptv)
 // Next.js 站, API: /api/v1/content/list|detail|episodes|body, 游客可播
 // 大类 成人短剧, 子类(家庭禁忌..大肥鱼精选)+排序筛选嵌套 (level2=菜单id, sort=)
 // 播放: content/body playback_sources 票据 m3u8 (约3h有效, 每次现取), 备用线走 episodes preview_url
 // 规矩: 静态零请求home / pagecount=999 / 失败诊断项 / search≤5s quick回空 / player≤10s / proxy恒200同步
-import {dual, httpFull} from "../lib/dual.js";
+import {dual, http, httpFull, isLegacy} from "../lib/dual.js";
 
 const HOSTS = ["https://xiaobingduanju.com", "https://www.xiaobingduanju.com"];
 const UA = "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Mobile Safari/537.36";
@@ -22,24 +24,178 @@ const SUBS = [
     ["全部短剧", "6b233729dec23bf20707fae0"],
     ["大肥鱼精选", "6b28f96130b12e61a7f8f63c"]
 ];
-const CLASSES = [{type_id: "duanju", type_name: "成人短剧"}];
+const TAGS = [
+    ["全部", ""], ["大肥鱼精选", "t4661193327853295708"], ["AI短剧", "s2413"],
+    ["红豆短剧", "s2738"], ["后入", "s2662"], ["无套内射", "s2669"],
+    ["国产三级", "s2481"], ["肛交", "s2831"], ["国产男同", "s2236"],
+    ["男同", "s2864"], ["AI短片", "s2422"], ["AI", "s2872"],
+    ["AI漫剧", "s2211"], ["乱伦", "s2197"], ["女上", "s2658"],
+    ["真人短剧", "s2212"], ["内射中出", "s2667"], ["熟女", "s2555"],
+    ["古装", "s1897"], ["卧室", "s2517"], ["无码", "s1863"],
+    ["口爆吞精", "s2670"], ["绿帽", "s2199"], ["后宫番", "s1909"],
+    ["口交", "s2650"], ["穿越", "s1899"]
+];
+const SORTS = [
+    {n: "最新上架", v: "latest"}, {n: "最多观看", v: "most_watched"},
+    {n: "最多喜欢", v: "most_liked"}, {n: "最热", v: "hottest"},
+    {n: "随机", v: "random"}, {n: "评分最高", v: "score"},
+    {n: "收藏最多", v: "most_collected"}
+];
+const CLASSES = [
+    {type_id: "duanju", type_name: "成人短剧"},
+    {type_id: "rank", type_name: "排行榜"},
+    {type_id: "search", type_name: "搜索页"}
+];
 const FILTERS = {
     "duanju": [
         {key: "sub", name: "类型", value: SUBS.map(function (s) { return {n: s[0], v: s[1]}; })},
-        {key: "sort", name: "排序", value: [
-            {n: "最新", v: "latest"}, {n: "最热", v: "hottest"},
-            {n: "最多观看", v: "most_watched"}, {n: "最多点赞", v: "most_liked"},
-            {n: "最多收藏", v: "most_collected"}, {n: "随机", v: "random"}
+        {key: "sort", name: "排序", value: SORTS}
+    ],
+    "rank": [
+        {key: "period", name: "榜单", value: [
+            {n: "当日", v: "5"}, {n: "本周", v: "1"},
+            {n: "近15日", v: "6"}, {n: "本月", v: "2"}
         ]}
+    ],
+    "search": [
+        {key: "tag", name: "标签", value: TAGS.map(function (t) { return {n: t[0], v: t[1]}; })},
+        {key: "sort", name: "排序", value: SORTS}
     ]
 };
+
+
+/* ---- 封面代理: kubokjcdn 真机直连不出图, 壳本地代理拉取+缓存 ---- */
+const coverCache = {}, coverKeys = [], coverInflight = {};
+let proxyUrlFn = null;
+function b64ToBytes(b64) {
+    const bin = atob(b64), out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+}
+function imgFromB64(b64) {
+    const b = b64ToBytes(String(b64 || ""));
+    let mime = "";
+    if (b[0] === 0xff && b[1] === 0xd8) mime = "image/jpeg";
+    else if (b[0] === 0x89 && b[1] === 0x50) mime = "image/png";
+    else if (b[0] === 0x47 && b[1] === 0x49) mime = "image/gif";
+    else if (b[0] === 0x52 && b[1] === 0x49 && b[8] === 0x57) mime = "image/webp";
+    if (!mime || b.length < 100) throw new Error("cover magic");
+    return {mime: mime, b64: String(b64)};
+}
+function cachePut(url, img) {
+    if (!coverCache[url]) coverKeys.push(url);
+    coverCache[url] = img;
+    while (coverKeys.length > 300) delete coverCache[coverKeys.shift()];
+}
+const COVER_HEADERS = {"User-Agent": UA, "Referer": "https://xiaobingduanju.com/",
+    "Connection": "keep-alive"};
+function picOf(u) {
+    u = String(u || "");
+    if (!/^https?:\/\//.test(u)) return u;
+    if (proxyUrlFn) {
+        try { const r = proxyUrlFn({type: "img", url: u});
+            if (typeof r === "string" && r) return r; } catch (e) {}
+    }
+    let base = "";
+    try { if (typeof getProxy === "function") base = getProxy(true); } catch (e) {}
+    if (typeof base !== "string" || !base) base = "http://127.0.0.1:9978/proxy?do=js";
+    return base + "&type=img&url=" + encodeURIComponent(u);
+}
+function prefetchCovers(items) {
+    try {
+        let fired = 0;
+        for (let i = 0; i < items.length && fired < 60; i++) {
+            const m = String(items[i].vod_pic || "").match(/[?&]url=([^&]+)/);
+            if (!m) continue;
+            let url; try { url = decodeURIComponent(m[1]); } catch (e) { continue; }
+            if (coverCache[url] || coverInflight[url]) continue;
+            coverInflight[url] = 1; fired++;
+            const done = function (content) {
+                delete coverInflight[url];
+                try { if (content) cachePut(url, imgFromB64(content)); } catch (e) {}
+            };
+            try {
+                if (isLegacy()) {
+                    const g = globalThis.http;
+                    if (typeof g !== "function") { delete coverInflight[url]; continue; }
+                    const p = g(url, {headers: COVER_HEADERS, buffer: 2, timeout: 8000});
+                    if (!p || typeof p.then !== "function") { delete coverInflight[url]; continue; }
+                    p.then(function (res) {
+                        done(typeof res === "string" ? res
+                            : (res && res.content != null ? res.content
+                                : (res && res.body != null ? res.body : "")));
+                    }, function () { delete coverInflight[url]; });
+                } else {
+                    http(url, {headers: COVER_HEADERS, buffer: 2, timeout: 8000})
+                        .then(done, function () { delete coverInflight[url]; });
+                }
+            } catch (e) { delete coverInflight[url]; }
+        }
+    } catch (e) {}
+}
+const PLACEHOLDER_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+function proxyResult(img) {
+    if (!img || !img.mime || !img.b64)
+        img = {mime: "image/png", b64: PLACEHOLDER_B64, placeholder: 1};
+    const headers = img.placeholder ? {"Cache-Control": "no-store"}
+        : {"Cache-Control": "public, max-age=604800, immutable"};
+    if (isLegacy() || !proxyUrlFn) return [200, img.mime, img.b64, headers, 1];
+    return [200, img.mime, Array.prototype.slice.call(b64ToBytes(img.b64)), headers];
+}
+function coverProxy(params) {
+    try {
+        let p = params;
+        if (typeof p === "string") {
+            const t = p.trim();
+            if (t.charAt(0) === "{") { try { p = JSON.parse(t); } catch (e) { p = null; } }
+            if (!p || typeof p !== "object") {
+                p = {}; t.split("&").forEach(function (pair) {
+                    const i = pair.indexOf("=");
+                    if (i > 0) p[pair.slice(0, i)] = pair.slice(i + 1);
+                });
+            }
+        }
+        let url = p && p.url != null ? p.url : "";
+        if (Array.isArray(url)) url = url.length ? url[0] : "";
+        url = String(url || "");
+        for (let i = 0; i < 3 && url && !/^https?:\/\//.test(url) && url.indexOf("%") >= 0; i++) {
+            try { url = decodeURIComponent(url); } catch (e) { break; }
+        }
+        if (!/^https?:\/\//.test(url)) return proxyResult(null);
+        const hit = coverCache[url];
+        if (hit) return proxyResult(hit);
+        if (isLegacy()) {
+            try {
+                const res = req(url, {headers: COVER_HEADERS, buffer: 2, timeout: 8000});
+                if (res && typeof res === "object" && res.code != null && Number(res.code) >= 400)
+                    throw new Error("HTTP " + res.code);
+                const content = typeof res === "string" ? res
+                    : (res && res.content != null ? String(res.content)
+                        : (res && res.body != null ? String(res.body) : ""));
+                const img = imgFromB64(content);
+                cachePut(url, img);
+                return proxyResult(img);
+            } catch (e) { return proxyResult(null); }
+        }
+        let pending;
+        try { pending = http(url, {headers: COVER_HEADERS, buffer: 2, timeout: 8000}); }
+        catch (e) { return Promise.resolve(proxyResult(null)); }
+        return Promise.resolve(pending).then(function (content) {
+            try {
+                const img = imgFromB64(String(content || ""));
+                cachePut(url, img);
+                return proxyResult(img);
+            } catch (e) { return proxyResult(null); }
+        }).catch(function () { return proxyResult(null); });
+    } catch (e) { return proxyResult(null); }
+}
 
 function errText(e) {
     const s = String(e && e.message || e || "未知错误");
     return s.length > 160 ? s.slice(0, 160) : s;
 }
 function diagItem(stage, e) {
-    return {vod_id: "xiaobing-diag", vod_name: "⚠ 小冰短剧请求失败（截图发我）",
+    return {vod_id: "dafeiyu-diag", vod_name: "⚠ 大肥鱼短剧请求失败（截图发我）",
         vod_pic: "", vod_remarks: stage + ": " + errText(e)};
 }
 function diagPage(pg, stage, e) {
@@ -91,7 +247,7 @@ function toItem(it) {
     return {
         vod_id: String(it.id || ""),
         vod_name: String(it.name || "").replace(/[$#]/g, " ").trim(),
-        vod_pic: String(it.cover_image || it.cover_imagey || ""),
+        vod_pic: picOf(it.cover_image || it.cover_imagey || ""),
         vod_remarks: (cnt ? cnt + "集" : "") + (paid ? " 付费" : "")
     };
 }
@@ -105,6 +261,7 @@ async function fetchList(params, pg, budgetMs) {
     const data = await api("/api/v1/content/list",
         Object.assign({content_type: 1, page: pg, page_size: PAGE_SIZE}, params), budgetMs);
     const list = (data.list || []).map(toItem).filter(function (x) { return x.vod_id && x.vod_name; });
+    prefetchCovers(list);
     return {list: list, total: Number(data.total || 0)};
 }
 async function fetchEpisodes(resourceId, budgetMs) {
@@ -136,9 +293,30 @@ const logic = {
     async categoryContent(tid, pg, filter, extend) {
         const page = Math.max(1, parseInt(pg) || 1);
         const ext = parseExtend(extend);
-        const sub = SUBS.some(function (s) { return s[1] === ext.sub; }) ? ext.sub : SUBS[0][1];
         try {
-            const r = await fetchList({level2: sub, sort: ext.sort || "latest"}, page, 8000);
+            let r;
+            if (tid === "rank") {
+                const period = ["5", "1", "6", "2"].indexOf(String(ext.period)) >= 0
+                    ? String(ext.period) : "5";
+                const data = await api("/api/v1/content/ranking",
+                    {content_type: 1, page: page, page_size: PAGE_SIZE, period: period}, 8000);
+                const list = (data.list || []).map(toItem)
+                    .filter(function (x) { return x.vod_id && x.vod_name; });
+                prefetchCovers(list);
+                // 排行榜为固定 TOP30, 接口忽略 page, 第2页起回空防重复
+                if (page > 1) return {list: [], page: page, pagecount: 1,
+                    limit: PAGE_SIZE, total: list.length};
+                return {list: list, page: 1, pagecount: 1,
+                    limit: PAGE_SIZE, total: list.length};
+            } else if (tid === "search") {
+                const params = {sort: ext.sort || "latest"};
+                const tag = TAGS.some(function (t) { return t[1] === ext.tag; }) ? ext.tag : "";
+                if (tag) params[tag.charAt(0) === "t" ? "tag_ids" : "source_tag_ids"] = tag.slice(1);
+                r = await fetchList(params, page, 8000);
+            } else {
+                const sub = SUBS.some(function (s) { return s[1] === ext.sub; }) ? ext.sub : SUBS[0][1];
+                r = await fetchList({level2: sub, sort: ext.sort || "latest"}, page, 8000);
+            }
             if (!r.list.length && page === 1) throw new Error("分类空列表");
             return pageResult(r.list, page, r.total);
         } catch (e) { return diagPage(page, "分类", e); }
@@ -162,8 +340,8 @@ const logic = {
             const tags = (c.tags || []).map(function (t) { return t.name; }).join(" ");
             return {list: [{
                 vod_id: id,
-                vod_name: String(c.name || "小冰短剧"),
-                vod_pic: String(c.cover_image || c.cover_imagey || ""),
+                vod_name: String(c.name || "大肥鱼短剧"),
+                vod_pic: picOf(c.cover_image || c.cover_imagey || ""),
                 vod_remarks: eps.length + "集",
                 vod_year: String(c.published_at || "").slice(0, 4),
                 vod_area: "", vod_director: "", vod_actor: "",
@@ -176,7 +354,7 @@ const logic = {
             const d = diagItem("详情", e);
             d.vod_content = d.vod_remarks;
             d.vod_play_from = "诊断";
-            d.vod_play_url = "失败$xiaobing-diag";
+            d.vod_play_url = "失败$dafeiyu-diag";
             return {list: [d]};
         }
     },
@@ -228,14 +406,11 @@ const logic = {
             throw lastErr || new Error("播放解析超时");
         } catch (e) {
             return {parse: 0, jx: 0, url: "",
-                msg: "小冰短剧播放失败(10s内): " + errText(e) + "，请切备用线路/换源"};
+                msg: "大肥鱼短剧播放失败(10s内): " + errText(e) + "，请切备用线路/换源"};
         }
     },
-    proxy() {
-        return [200, "image/png",
-            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=",
-            {"Cache-Control": "no-store"}, 1];
-    }
+    setProxyUrl(fn) { proxyUrlFn = fn; },
+    proxy(params) { return coverProxy(params); }
 };
 
 export default dual(logic);
