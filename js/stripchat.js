@@ -1,4 +1,4 @@
-// Stripchat zh.stripchat.com TVBox JS 源 v1 (tvbox18) 源名=网站名
+// Stripchat zh.stripchat.com TVBox JS 源 v2 (tvbox18) 源名=网站名
 // API: /api/front/models?primaryTag=girls|couples|men|trans&limit=60&offset=
 //   filterGroupTags=[["tag"]] 筛选; /api/front/v4/models/search/group/username 搜索
 // 播放: edge-hls master _auto.m3u8 解析 #EXT-X-MOUFLON psch/pkey,
@@ -28,7 +28,123 @@ function toVod(m){
     vod_pic:pic(m),vod_remarks:(m.viewersCount||0)+"人在看 | "+show+(m.isHd?" | HD":"")};
 }
 function diag(msg){return {list:[{vod_id:"diag|0",vod_name:"⚠ Stripchat "+msg,vod_pic:"",vod_remarks:lastDiag}],page:1,pagecount:1,limit:1,total:1};}
+
+// --- Mouflon v2: 分片 URI token 是加密的, ExoPlayer 只看到占位 media.mp4
+// 必须经本地 proxy 拉 standard 播放列表, token 反转+b64+SHA256(pdkey) XOR
+// 解码后改写成真分片地址再下发 (真机 v1 直给 variant 播不了根因) ---
+const KEY_MAP={"Zokee2OhPh9kugh4":"Quean4cai9boJa5a","Zeechoej4aleeshi":"ubahjae7goPoodi6","Ook7quaiNgiyuhai":"EQueeGh2kaewa3ch","Fq6m2TO2ZeBkRPm9":"xb6di1NF9EFXHUwb","GrRncsoByZmsiT6L":"NigHYyOD9l4rvAEb","1Dzcc6OjP73LKbtI":"Y64UVwX5RrIWnOLp","N2oLovTIXb0o28Uj":"ABE7Sj8jh3oPM2ae","NTK9aqcLmNFMWrpQ":"tOcYOap4Ty1l9Jzb","7uUnbD0jMCB9GH32":"lzCQ6QBTnLpB0zMF","Ohi7eTRBpkAuML0l":"kExe29N2sLFrHGqu","OLzu7QlySkG2fVRn":"CsovScFH9VirSJ4Z"};
+const PKEY="Fq6m2TO2ZeBkRPm9";
+let proxyUrlFn=null; const variantCache={};
+function sha256(ascii){
+  const K=[0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
+  let H=[0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+  const bytes=[]; for(let i=0;i<ascii.length;i++)bytes.push(ascii.charCodeAt(i)&255);
+  const bitLen=bytes.length*8; bytes.push(0x80);
+  while(bytes.length%64!==56)bytes.push(0);
+  for(let i=7;i>=0;i--)bytes.push(Math.floor(bitLen/Math.pow(2,i*8))&255);
+  const rr=(x,n)=>(x>>>n)|(x<<(32-n));
+  for(let b=0;b<bytes.length;b+=64){
+    const w=new Array(64);
+    for(let i=0;i<16;i++)w[i]=(bytes[b+i*4]<<24)|(bytes[b+i*4+1]<<16)|(bytes[b+i*4+2]<<8)|bytes[b+i*4+3];
+    for(let i=16;i<64;i++){const s0=rr(w[i-15],7)^rr(w[i-15],18)^(w[i-15]>>>3),s1=rr(w[i-2],17)^rr(w[i-2],19)^(w[i-2]>>>10);w[i]=(w[i-16]+s0+w[i-7]+s1)|0;}
+    let[a,bb,c,d,e,f,g,h]=H;
+    for(let i=0;i<64;i++){
+      const S1=rr(e,6)^rr(e,11)^rr(e,25),ch=(e&f)^(~e&g),t1=(h+S1+ch+K[i]+w[i])|0;
+      const S0=rr(a,2)^rr(a,13)^rr(a,22),mj=(a&bb)^(a&c)^(bb&c),t2=(S0+mj)|0;
+      h=g;g=f;f=e;e=(d+t1)|0;d=c;c=bb;bb=a;a=(t1+t2)|0;
+    }
+    H=[(H[0]+a)|0,(H[1]+bb)|0,(H[2]+c)|0,(H[3]+d)|0,(H[4]+e)|0,(H[5]+f)|0,(H[6]+g)|0,(H[7]+h)|0];
+  }
+  const out=[]; for(const x of H)for(let i=3;i>=0;i--)out.push((x>>>(i*8))&255);
+  return out;
+}
+const B64C="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+function b64Decode(str){
+  const out=[]; let buf=0,bits=0;
+  for(const ch of str){ if(ch==="=")break; const v=B64C.indexOf(ch); if(v<0)continue;
+    buf=(buf<<6)|v; bits+=6; if(bits>=8){bits-=8;out.push((buf>>bits)&255);} }
+  return out;
+}
+function b64EncodeText(str){
+  let out=""; for(let i=0;i<str.length;i+=3){
+    const a=str.charCodeAt(i),b=i+1<str.length?str.charCodeAt(i+1):0,c=i+2<str.length?str.charCodeAt(i+2):0;
+    out+=B64C[a>>2]+B64C[((a&3)<<4)|(b>>4)]+(i+1<str.length?B64C[((b&15)<<2)|(c>>6)]:"=")+(i+2<str.length?B64C[c&63]:"=");
+  } return out;
+}
+const keyHashCache={};
+function mouflonDecode(token,key){
+  if(!keyHashCache[key])keyHashCache[key]=sha256(key);
+  const kh=keyHashCache[key];
+  const rev=token.split("").reverse().join("");
+  const data=b64Decode(rev); let out="";
+  for(let i=0;i<data.length;i++)out+=String.fromCharCode(data[i]^kh[i%32]);
+  return out;
+}
+function rewritePlaylist(txt){
+  const m=String(txt).match(/#EXT-X-MOUFLON:PSCH:v2:(\S+)/);
+  const key=(m&&KEY_MAP[m[1]])||KEY_MAP[PKEY];
+  const lines=String(txt).split("\n"),out=[];
+  for(let i=0;i<lines.length;i++){
+    const line=lines[i].trim();
+    if(line.indexOf("#EXT-X-MOUFLON:URI:")===0){
+      const uri=line.slice(19);
+      const mm=uri.match(/_([A-Za-z0-9+\/=]{10,})/);
+      out.push(mm?uri.replace(mm[1],mouflonDecode(mm[1],key)):uri);
+      if(i+1<lines.length&&lines[i+1].trim().indexOf("#")!==0)i++; // 跳占位 media.mp4
+      continue;
+    }
+    if(line.indexOf("#EXT-X-MOUFLON")===0)continue;
+    if(line)out.push(line);
+  }
+  return out.join("\n")+"\n";
+}
+function masterUrls(mid){return ["https://edge-hls.doppiocdn.media/hls/"+mid+"/master/"+mid+"_auto.m3u8?playlistType=lowLatency",
+  "https://edge-hls.sacfedge.com/hls/"+mid+"/master/"+mid+"_auto.m3u8?playlistType=lowLatency"];}
+function parseVariants(t){
+  const lines=String(t).split("\n"),vars=[];
+  for(let i=0;i<lines.length;i++)if(lines[i].indexOf("#EXT-X-STREAM-INF")===0){
+    const nm=(lines[i].match(/NAME="([^"]+)"/)||[])[1]||"auto";
+    const u=(lines[i+1]||"").trim();
+    if(u.indexOf("http")===0)vars.push({name:nm,url:u.replace("playlistType=lowLatency","playlistType=standard")+"&psch=v2&pkey="+PKEY});
+  } return vars;
+}
+async function fetchVariants(mid){
+  const hit=variantCache[mid];
+  if(hit&&Date.now()-hit.t<60000)return hit.vars;
+  for(const mu of masterUrls(mid)){
+    try{ const vars=parseVariants(await http(mu,{headers:{"User-Agent":UA,"Accept-Encoding":"identity"},timeout:4000}));
+      if(vars.length){variantCache[mid]={t:Date.now(),vars};return vars;}
+    }catch(e){lastDiag=String(e&&e.message||e).slice(0,80);}
+  } return [];
+}
+function proxyBase(params){
+  if(proxyUrlFn){try{const r=proxyUrlFn(params);if(typeof r==="string"&&r)return r;}catch(e){}}
+  let base=""; try{if(typeof getProxy==="function")base=getProxy(true);}catch(e){}
+  if(typeof base!=="string"||!base)base="http://127.0.0.1:9978/proxy?do=js";
+  return base+"&type="+params.type+"&mid="+params.mid+"&q="+encodeURIComponent(params.q||"");
+}
+function proxyParams(params){
+  try{
+    let p=params;
+    if(typeof p==="string"){const s=p.trim();
+      if(s.charAt(0)==="{"){try{p=JSON.parse(s);}catch(e){p=null;}}
+      if(!p||typeof p!=="object"){p={};s.split("&").forEach(pair=>{const i=pair.indexOf("=");if(i>0)p[pair.slice(0,i)]=pair.slice(i+1);});}
+    }
+    const get=k=>{let v=p&&p[k]!=null?p[k]:"";if(Array.isArray(v))v=v[0]||"";v=String(v);
+      try{return decodeURIComponent(v);}catch(e){return v;}};
+    return {type:get("type"),mid:get("mid").replace(/[^0-9]/g,""),q:get("q")};
+  }catch(e){return {type:"",mid:"",q:""};}
+}
+function playlistResult(txt){
+  const headers={"Cache-Control":"no-store"};
+  if(isLegacy()||!proxyUrlFn)return [200,"application/vnd.apple.mpegurl",b64EncodeText(txt),headers,1];
+  const bytes=[];for(let i=0;i<txt.length;i++)bytes.push(txt.charCodeAt(i)&255);
+  return [200,"application/vnd.apple.mpegurl",bytes,headers];
+}
+const PLACEHOLDER=[200,"image/png","iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=",{"Cache-Control":"no-store"},1];
+
 const logic={
+  setProxyUrl(fn){proxyUrlFn=fn;},
   async homeContent(){
     const filters={};
     for(const c of CLASSES) filters[c[1]]=[
@@ -52,9 +168,14 @@ const logic={
   async detailContent(ids){
     const id=String((ids&&ids[0])||""); const parts=id.split("|");
     const username=parts[0], mid=parts[1]||"";
+    let eps="直播$"+mid+"|";
+    try{ const vars=await fetchVariants(mid);
+      if(vars.length)eps=vars.map(v=>v.name+"$"+mid+"|"+v.name).join("#");
+    }catch(e){}
     return {list:[{vod_id:id,vod_name:username,vod_pic:"",vod_remarks:"直播中",
       vod_content:"Stripchat 直播: "+username+(lastDiag?" ["+lastDiag+"]":""),
-      vod_play_from:"Stripchat",vod_play_url:"直播$"+mid}]};
+      vod_play_from:"Stripchat$$$直链备用",
+      vod_play_url:eps+"$$$直播$"+mid+"|master"}]};
   },
   async searchContent(wd,quick,pg){
     try{ const j=await api("/api/front/v4/models/search/group/username?query="+encodeURIComponent(wd)+"&limit=60&primaryTag=girls",4500);
@@ -63,27 +184,41 @@ const logic={
     }catch(e){ return quick?{list:[]}:diag("搜索失败"); }
   },
   async playerContent(flag,id){
-    const mid=String(id||"").replace(/[^0-9]/g,"");
-    if(!mid) return {parse:0,url:"",msg:"主播已下线或 id 无效"};
-    const masters=["https://edge-hls.doppiocdn.media/hls/"+mid+"/master/"+mid+"_auto.m3u8?playlistType=lowLatency",
-      "https://edge-hls.sacfedge.com/hls/"+mid+"/master/"+mid+"_auto.m3u8?playlistType=lowLatency"];
-    for(const mu of masters){
-      try{ const t=await http(mu,{headers:{"User-Agent":UA,"Accept-Encoding":"identity"},timeout:4000});
-        let psch="",pkey=""; const urls=[]; const lines=String(t).split("\n");
-        for(let i=0;i<lines.length;i++){
-          const mm=lines[i].match(/#EXT-X-MOUFLON:PSCH:([^:]+):(\S+)/);
-          if(mm&&!pkey){psch=mm[1];pkey=mm[2];}
-          if(lines[i].indexOf("#EXT-X-STREAM-INF")===0){
-            const nm=(lines[i].match(/NAME="([^"]+)"/)||[])[1]||"auto";
-            const u=(lines[i+1]||"").trim();
-            if(u.indexOf("http")===0) urls.push(nm,u+(u.indexOf("?")>=0?"&":"?")+"psch="+psch+"&pkey="+pkey);
-          }
-        }
-        if(urls.length) return {parse:0,url:urls,header:{"User-Agent":UA}};
-      }catch(e){ lastDiag=String(e&&e.message||e).slice(0,80); }
-    }
-    return {parse:0,url:"",msg:"直播地址获取失败,主播可能已下线"};
+    const parts=String(id||"").split("|");
+    const mid=(parts[0]||"").replace(/[^0-9]/g,""), q=parts[1]||"";
+    if(!mid)return {parse:0,url:"",msg:"主播已下线或 id 无效"};
+    if(q==="master")return {parse:0,url:masterUrls(mid)[0],header:{"User-Agent":UA}};
+    // 预热 variant 缓存, proxy 每次刷新只拉 variant 一条
+    const vars=await fetchVariants(mid);
+    if(!vars.length)return {parse:0,url:"",msg:"直播地址获取失败,主播可能已下线"};
+    const v=vars.filter(x=>x.name===q)[0]||vars[0];
+    return {parse:0,url:proxyBase({type:"m3u8",mid:mid,q:v.name}),header:{"User-Agent":UA}};
   },
-  proxy(){ return [200,"image/png","iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=",{"Cache-Control":"no-store"},1]; }
+  proxy(params){
+    try{
+      const p=proxyParams(params);
+      if(p.type!=="m3u8"||!p.mid)return PLACEHOLDER;
+      const pick=vars=>{const v=vars.filter(x=>x.name===p.q)[0]||vars[0];return v?v.url:"";};
+      if(isLegacy()){
+        // 旧壳 req 同步拉 variant 并改写, proxy 必须同步返回
+        let url=""; const hit=variantCache[p.mid];
+        if(hit&&Date.now()-hit.t<120000)url=pick(hit.vars);
+        const syncGet=u=>{const res=req(u,{headers:{"User-Agent":UA,"Accept-Encoding":"identity"},timeout:5000});
+          if(res&&typeof res==="object"&&res.code!=null&&Number(res.code)>=400)throw new Error("HTTP "+res.code);
+          return typeof res==="string"?res:String((res&&(res.content!=null?res.content:res.body))||"");};
+        if(!url){ for(const mu of masterUrls(p.mid)){ try{
+            const vars=parseVariants(syncGet(mu));
+            if(vars.length){variantCache[p.mid]={t:Date.now(),vars};url=pick(vars);break;}
+          }catch(e){} } }
+        if(!url)return PLACEHOLDER;
+        return playlistResult(rewritePlaylist(syncGet(url)));
+      }
+      return fetchVariants(p.mid).then(vars=>{
+        const url=pick(vars); if(!url)return PLACEHOLDER;
+        return http(url,{headers:{"User-Agent":UA,"Accept-Encoding":"identity"},timeout:5000})
+          .then(txt=>playlistResult(rewritePlaylist(txt)));
+      }).catch(()=>PLACEHOLDER);
+    }catch(e){ return PLACEHOLDER; }
+  }
 };
 export default dual(logic);
