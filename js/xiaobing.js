@@ -1,6 +1,10 @@
-// 大肥鱼短剧 xiaobingduanju.com TVBox JS 源 v2 (tvbox18) 源名=网站名
+// 大肥鱼短剧 xiaobingduanju.com TVBox JS 源 v3 (tvbox18) 源名=网站名
 // 分类按网站排版: 成人短剧(子类+排序) / 排行榜(当日/本周/近15日/本月) / 搜索页(标签+排序)
-// 封面 cdn.kubokjcdn.com 真机直连不出图, 走壳本地代理+异步预取缓存 (对齐 aptv)
+// 封面走壳本地代理+异步预取缓存 (对齐 aptv)。v3 修真机不出图:
+// v2 用 atob() 解 base64 验魔数, 壳 QuickJS 无 atob/btoa (aptv 一直纯JS解码),
+// 每张封面都在 imgFromB64 抛错变占位图; 改纯JS解码(只解头部验魔数),
+// vod_pic 加 cv=3 破图片加载器对 v2 占位图的缓存, 代理失败自动换 http/无Referer 重试,
+// 封面成败计数写进详情简介尾部供截图诊断。
 // Next.js 站, API: /api/v1/content/list|detail|episodes|body, 游客可播
 // 大类 成人短剧, 子类(家庭禁忌..大肥鱼精选)+排序筛选嵌套 (level2=菜单id, sort=)
 // 播放: content/body playback_sources 票据 m3u8 (约3h有效, 每次现取), 备用线走 episodes preview_url
@@ -66,21 +70,40 @@ const FILTERS = {
 
 /* ---- 封面代理: kubokjcdn 真机直连不出图, 壳本地代理拉取+缓存 ---- */
 const coverCache = {}, coverKeys = [], coverInflight = {};
+const coverStat = {ok: 0, fail: 0, last: ""};
 let proxyUrlFn = null;
-function b64ToBytes(b64) {
-    const bin = atob(b64), out = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-    return out;
+// 纯 JS base64 解码: 壳 QuickJS 没有 atob/btoa, 绝不能用 (v2 真机不出图根因)
+const B64_REV = {};
+(function () {
+    const s = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    for (let i = 0; i < 64; i++) B64_REV[s.charAt(i)] = i;
+})();
+function b64ToBytes(b64, maxBytes) {
+    const s = String(b64 || "");
+    const cap = maxBytes || ((s.length * 3) >> 2) + 3;
+    const out = new Uint8Array(cap);
+    let o = 0, acc = 0, bits = 0;
+    for (let i = 0; i < s.length && o < cap; i++) {
+        const ch = s.charAt(i);
+        if (ch === "=") break;
+        const v = B64_REV[ch];
+        if (v == null) continue;
+        acc = (acc << 6) | v; bits += 6;
+        if (bits >= 8) { bits -= 8; out[o++] = (acc >> bits) & 255; }
+    }
+    return o === out.length ? out : out.subarray(0, o);
 }
 function imgFromB64(b64) {
-    const b = b64ToBytes(String(b64 || ""));
+    const s = String(b64 || "").replace(/\s+/g, "");
+    if (s.length < 200) throw new Error("cover short len=" + s.length);
+    const b = b64ToBytes(s, 16);
     let mime = "";
     if (b[0] === 0xff && b[1] === 0xd8) mime = "image/jpeg";
     else if (b[0] === 0x89 && b[1] === 0x50) mime = "image/png";
     else if (b[0] === 0x47 && b[1] === 0x49) mime = "image/gif";
     else if (b[0] === 0x52 && b[1] === 0x49 && b[8] === 0x57) mime = "image/webp";
-    if (!mime || b.length < 100) throw new Error("cover magic");
-    return {mime: mime, b64: String(b64)};
+    if (!mime) throw new Error("cover magic " + b[0] + "," + b[1] + " len=" + s.length);
+    return {mime: mime, b64: s};
 }
 function cachePut(url, img) {
     if (!coverCache[url]) coverKeys.push(url);
@@ -92,14 +115,15 @@ const COVER_HEADERS = {"User-Agent": UA, "Referer": "https://xiaobingduanju.com/
 function picOf(u) {
     u = String(u || "");
     if (!/^https?:\/\//.test(u)) return u;
+    // cv=3 破图片加载器对 v2 占位图的缓存 (Glide 按 URL 缓存解码结果)
     if (proxyUrlFn) {
-        try { const r = proxyUrlFn({type: "img", url: u});
+        try { const r = proxyUrlFn({type: "img", url: u, cv: "3"});
             if (typeof r === "string" && r) return r; } catch (e) {}
     }
     let base = "";
     try { if (typeof getProxy === "function") base = getProxy(true); } catch (e) {}
     if (typeof base !== "string" || !base) base = "http://127.0.0.1:9978/proxy?do=js";
-    return base + "&type=img&url=" + encodeURIComponent(u);
+    return base + "&type=img&cv=3&url=" + encodeURIComponent(u);
 }
 function prefetchCovers(items) {
     try {
@@ -112,7 +136,9 @@ function prefetchCovers(items) {
             coverInflight[url] = 1; fired++;
             const done = function (content) {
                 delete coverInflight[url];
-                try { if (content) cachePut(url, imgFromB64(content)); } catch (e) {}
+                try {
+                    if (content) { cachePut(url, imgFromB64(content)); coverStat.ok++; }
+                } catch (e) { coverStat.fail++; coverStat.last = "预取 " + errText(e); }
             };
             try {
                 if (isLegacy()) {
@@ -165,17 +191,33 @@ function coverProxy(params) {
         const hit = coverCache[url];
         if (hit) return proxyResult(hit);
         if (isLegacy()) {
-            try {
-                const res = req(url, {headers: COVER_HEADERS, buffer: 2, timeout: 8000});
-                if (res && typeof res === "object" && res.code != null && Number(res.code) >= 400)
-                    throw new Error("HTTP " + res.code);
-                const content = typeof res === "string" ? res
-                    : (res && res.content != null ? String(res.content)
-                        : (res && res.body != null ? String(res.body) : ""));
-                const img = imgFromB64(content);
-                cachePut(url, img);
-                return proxyResult(img);
-            } catch (e) { return proxyResult(null); }
+            // 同步拉取, 失败换路重试: 原样 -> http -> 无Referer桌面UA
+            // (封面 CDN 是 Cloudflare, 真机网络可能拦 https 或 Referer)
+            const tries = [
+                [url, COVER_HEADERS],
+                [url.replace(/^https:/, "http:"), COVER_HEADERS],
+                [url, {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0 Safari/537.36",
+                    "Connection": "keep-alive"}]
+            ];
+            let lastErr = null;
+            for (let i = 0; i < tries.length; i++) {
+                try {
+                    const res = req(tries[i][0],
+                        {headers: tries[i][1], buffer: 2, timeout: 5000});
+                    if (res && typeof res === "object" && res.code != null && Number(res.code) >= 400)
+                        throw new Error("HTTP " + res.code);
+                    const content = typeof res === "string" ? res
+                        : (res && res.content != null ? String(res.content)
+                            : (res && res.body != null ? String(res.body) : ""));
+                    const img = imgFromB64(content);
+                    cachePut(url, img);
+                    coverStat.ok++;
+                    return proxyResult(img);
+                } catch (e) { lastErr = e; }
+            }
+            coverStat.fail++;
+            coverStat.last = "代理 " + errText(lastErr);
+            return proxyResult(null);
         }
         let pending;
         try { pending = http(url, {headers: COVER_HEADERS, buffer: 2, timeout: 8000}); }
@@ -184,9 +226,16 @@ function coverProxy(params) {
             try {
                 const img = imgFromB64(String(content || ""));
                 cachePut(url, img);
+                coverStat.ok++;
                 return proxyResult(img);
-            } catch (e) { return proxyResult(null); }
-        }).catch(function () { return proxyResult(null); });
+            } catch (e) {
+                coverStat.fail++; coverStat.last = "代理 " + errText(e);
+                return proxyResult(null);
+            }
+        }).catch(function (e) {
+            coverStat.fail++; coverStat.last = "代理 " + errText(e);
+            return proxyResult(null);
+        });
     } catch (e) { return proxyResult(null); }
 }
 
@@ -346,7 +395,7 @@ const logic = {
                 vod_year: String(c.published_at || "").slice(0, 4),
                 vod_area: "", vod_director: "", vod_actor: "",
                 vod_type: tags,
-                vod_content: String(c.description || ""),
+                vod_content: String(c.description || "") + "\n[封面诊断v3 ok=" + coverStat.ok + " fail=" + coverStat.fail + (coverStat.last ? " last=" + coverStat.last : "") + "]",
                 vod_play_from: "在线播放$$$备用",
                 vod_play_url: mk("P") + "$$$" + mk("B")
             }]};
