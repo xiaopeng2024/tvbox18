@@ -8,7 +8,8 @@
 // 调教支配/古装仙侠/重生穿越/男男频道/其他爽剧 十小类) / 搜索页(不变) /
 // 排行榜(今日热播/口碑精选/本站观看榜 + 当日/本周/近15日/本月) /
 // 聚合页(本期专题 都市情感/古装风云/仙侠奇遇/绝境求生, page_config 热词模块) /
-// 刷剧(/feed swipe-feed 游标流). 备用域名 dafeiyu18.com 主站优先自动兜底.
+// 刷剧(/feed swipe-feed 游标流). 备用域名 xiaobing/www/dafeiyu18/www
+// 新壳并行竞速取最快记住, 旧壳串行短超时.
 // 封面走壳本地代理+异步预取缓存 (对齐 aptv)。v3 修真机不出图:
 // v2 用 atob() 解 base64 验魔数, 壳 QuickJS 无 atob/btoa (aptv 一直纯JS解码),
 // 每张封面都在 imgFromB64 抛错变占位图; 改纯JS解码(只解头部验魔数),
@@ -16,7 +17,8 @@
 // 封面成败计数写进详情简介尾部供截图诊断。
 // Next.js 站, API: /api/v1/content/list|detail|episodes|body, 游客可播
 // 大类 成人短剧, 子类(家庭禁忌..大肥鱼精选)+排序筛选嵌套 (level2=菜单id, sort=)
-// 播放: content/body playback_sources 票据 m3u8 (约3h有效, 每次现取), 备用线走 episodes preview_url
+// 播放: 单线路(站名) content/body playback_sources 票据 m3u8 (约3h有效,
+// 每次现取), 失败内部自动切 episodes preview_url 兜底, 不展示备用线
 // 规矩: 静态零请求home / pagecount=999 / 失败诊断项 / search≤5s quick回空 / player≤10s / proxy恒200同步
 import {dual, http, httpFull, isLegacy} from "../lib/dual.js";
 
@@ -563,21 +565,51 @@ function qs(params) {
     return parts.join("&");
 }
 async function api(path, params, budgetMs) {
-    const deadline = Date.now() + (budgetMs || 8000);
+    const budget = budgetMs || 8000, deadline = Date.now() + budget;
     const hosts = [goodHost].concat(HOSTS.filter(function (h) { return h !== goodHost; }));
+    async function attempt(host, ms) {
+        const r = await httpFull(host + path + "?" + qs(params), {
+            headers: {"User-Agent": UA, "Referer": host + "/", "Accept": "application/json",
+                "Accept-Encoding": "identity"},
+            timeout: ms});
+        if (r.code >= 400) throw new Error("HTTP " + r.code + " " + host);
+        const j = JSON.parse(r.content || "{}");
+        if (j.code !== 0) throw new Error("接口code=" + j.code + " " + (j.msg || "") + " " + host);
+        return {host: host, data: j.data || {}};
+    }
+    // 备用域名自动测速: 新壳前三域并行竞速硬截止取最快记住, 第四域串行
+    // 兜底; 旧壳串行短超时逐个试
+    if (!isLegacy()) {
+        const attempts = hosts.slice(0, 3).map(function (h) { return attempt(h, budget); });
+        const winner = await new Promise(function (resolve) {
+            let settled = 0, lastErr = null, done = false;
+            const timer = setTimeout(function () { if (!done) { done = true; resolve({err: lastErr || new Error("竞速超时")}); } }, budget);
+            attempts.forEach(function (p) {
+                p.then(function (r) { if (!done) { done = true; clearTimeout(timer); resolve(r); } },
+                    function (e) { lastErr = e; settled++; if (settled >= attempts.length && !done) { done = true; clearTimeout(timer); resolve({err: lastErr}); } });
+            });
+        });
+        if (winner && winner.data) { goodHost = winner.host; return winner.data; }
+        let lastErr = winner && winner.err;
+        for (let i = 3; i < hosts.length; i++) {
+            const remain = deadline - Date.now();
+            if (remain < 700) break;
+            try {
+                const r = await attempt(hosts[i], Math.max(700, remain));
+                goodHost = r.host;
+                return r.data;
+            } catch (e) { lastErr = e; }
+        }
+        throw lastErr || new Error("请求失败");
+    }
     let lastErr = null;
     for (let i = 0; i < hosts.length; i++) {
         const remain = deadline - Date.now();
         if (remain < 700) break;
         try {
-            const r = await httpFull(hosts[i] + path + "?" + qs(params), {
-                headers: {"User-Agent": UA, "Referer": hosts[i] + "/", "Accept": "application/json"},
-                timeout: Math.max(700, Math.min(remain, i === 0 ? remain : 3000))});
-            if (r.code >= 400) throw new Error("HTTP " + r.code + " " + hosts[i]);
-            const j = JSON.parse(r.content || "{}");
-            if (j.code !== 0) throw new Error("接口code=" + j.code + " " + (j.msg || ""));
-            goodHost = hosts[i];
-            return j.data || {};
+            const r = await attempt(hosts[i], Math.max(700, i === 0 ? remain : Math.min(remain, 3000)));
+            goodHost = r.host;
+            return r.data;
         } catch (e) { lastErr = e; }
     }
     throw lastErr || new Error("请求失败");
@@ -795,8 +827,9 @@ const logic = {
                 vod_area: "", vod_director: "", vod_actor: "",
                 vod_type: tags,
                 vod_content: String(c.description || "") + "\n[封面诊断v5 ok=" + coverStat.ok + " fail=" + coverStat.fail + " dec=" + coverStat.dec + " key=" + (imgKey ? imgKey.length : 0) + (coverStat.last ? " last=" + coverStat.last : "") + "]",
-                vod_play_from: "在线播放$$$备用",
-                vod_play_url: mk("P") + "$$$" + mk("B")
+                // 网站无多线路: 单线路用站名, preview_url 仅内部兜底
+                vod_play_from: "大肥鱼短剧",
+                vod_play_url: mk("P")
             }]};
         } catch (e) {
             const d = diagItem("详情", e);
@@ -831,11 +864,15 @@ const logic = {
                 if (remain < 1200) break;
                 try {
                     let url = "";
-                    if (parts[0] === "B" && attempt === 0) {
+                    // P: 先票据直链, 失败内部切 preview_url; B 为旧历史
+                    // 选集 id 兼容(先 preview 后票据)
+                    const usePreview = (parts[0] === "B" && attempt === 0) ||
+                        (parts[0] !== "B" && attempt === 1);
+                    if (usePreview) {
                         const eps = await fetchEpisodes(parts[1], Math.min(remain, 6000));
                         const ep = eps.filter(function (e) { return e.detail_id === parts[2]; })[0];
                         if (ep && ep.preview_url) url = ep.preview_url;
-                        if (!url) throw new Error("备用线无preview_url");
+                        if (!url) throw new Error("preview_url不可用");
                     } else {
                         const data = await api("/api/v1/content/body",
                             {resource_id: parts[1], detail_id: parts[2], content_type: 1},
@@ -854,7 +891,7 @@ const logic = {
             throw lastErr || new Error("播放解析超时");
         } catch (e) {
             return {parse: 0, jx: 0, url: "",
-                msg: "大肥鱼短剧播放失败(10s内): " + errText(e) + "，请切备用线路/换源"};
+                msg: "大肥鱼短剧播放失败(10s内): " + errText(e) + "，请重试/换源"};
         }
     },
     setProxyUrl(fn) { proxyUrlFn = fn; },
