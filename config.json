@@ -1,6 +1,16 @@
 {
   "sites": [
     {
+      "key": "huangguo",
+      "name": "黄果短剧",
+      "type": 3,
+      "api": "./js/huangguo.js",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1,
+      "changeable": 1
+    },
+    {
       "key": "stripchat",
       "name": "ST站在线直播-翻墙",
       "type": 3,
