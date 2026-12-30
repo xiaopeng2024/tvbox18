@@ -11,3 +11,7 @@ TVBox/CatVod 配置（18 源专用仓库）。配置地址用 jsDelivr commit �
 新源默认放第一位；源名取网站自身名字；播放 10 秒预算快速失败。
 
 2026-12-30 全仓审计：备用域名自动测速选最快（新壳并行竞速记胜出、旧壳串行）；大肥鱼短剧改单线站名、preview 内部兜底。
+
+## 成人直播18+（2026-12-30 新增）
+
+`live18.txt` 38 频道（成人直播18+ 32 + 成人高清HEVC 6），来源 GitHub playem69/iptv（2026-12-28 更新）+ YueZhiFengMing/iptv_33333，逐条验活（playlist #EXTM3U + 分片 200/206）只留能播的，token 过期 403 的已删。iptv-org NSFW 索引现已下线/清空未用。config `lives` 在 sites 后（饭太硬格式 type:0/playerType:2），主线 gh-proxy、备用 fastly。海外源，国内大概率需翻墙；HEVC 组需设备支持硬解。
