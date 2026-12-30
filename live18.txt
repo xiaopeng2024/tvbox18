@@ -2,28 +2,51 @@
 SunBeach TV,https://59ec5453559f0.streamlock.net/mexicotv/smil:miamitvmexico/playlist.m3u8
 Miami TV,https://59ec5453559f0.streamlock.net/miamitv/smil:WEB/playlist.m3u8
 Live Cams,https://live.adultiptv.net/livecams.m3u8
+Live Cams,https://cdn.redtraffic.net/livecams.m3u8
 MILF,https://live.adultiptv.net/milf.m3u8
+MILF,https://cdn.redtraffic.net/milf.m3u8
 Big Dick,https://live.adultiptv.net/bigdick.m3u8
+Big Dick,https://cdn.redtraffic.net/bigdick.m3u8
 Big Tits,https://live.adultiptv.net/bigtits.m3u8
+Big Tits,https://cdn.redtraffic.net/bigtits.m3u8
 Fetish,https://live.adultiptv.net/fetish.m3u8
+Fetish,https://cdn.redtraffic.net/fetish.m3u8
 Pornstar,https://live.adultiptv.net/pornstar.m3u8
+Pornstar,https://cdn.redtraffic.net/pornstar.m3u8
 Big Ass,https://live.adultiptv.net/bigass.m3u8
+Big Ass,https://cdn.redtraffic.net/bigass.m3u8
 Interracial,https://live.adultiptv.net/interracial.m3u8
+Interracial,https://cdn.redtraffic.net/interracial.m3u8
 Latina,https://live.adultiptv.net/latina.m3u8
+Latina,https://cdn.redtraffic.net/latina.m3u8
 POV,https://live.adultiptv.net/pov.m3u8
+POV,https://cdn.redtraffic.net/pov.m3u8
 Blowjob,https://live.adultiptv.net/blowjob.m3u8
+Blowjob,https://cdn.redtraffic.net/blowjob.m3u8
 Hardcore,https://live.adultiptv.net/hardcore.m3u8
+Hardcore,https://cdn.redtraffic.net/hardcore.m3u8
 Cuckold,https://live.adultiptv.net/cuckold.m3u8
+Cuckold,https://cdn.redtraffic.net/cuckold.m3u8
 Threesome,https://live.adultiptv.net/threesome.m3u8
+Threesome,https://cdn.redtraffic.net/threesome.m3u8
 Russian,https://live.adultiptv.net/russian.m3u8
+Russian,https://cdn.redtraffic.net/russian.m3u8
 Lesbian,https://live.adultiptv.net/lesbian.m3u8
+Lesbian,https://cdn.redtraffic.net/lesbian.m3u8
 Rough,https://live.adultiptv.net/rough.m3u8
+Rough,https://cdn.redtraffic.net/rough.m3u8
 Gangbang,https://live.adultiptv.net/gangbang.m3u8
+Gangbang,https://cdn.redtraffic.net/gangbang.m3u8
 Anal,https://live.adultiptv.net/anal.m3u8
+Anal,https://cdn.redtraffic.net/anal.m3u8
 Compilation,https://live.adultiptv.net/compilation.m3u8
+Compilation,https://cdn.redtraffic.net/compilation.m3u8
 Brunette,https://live.adultiptv.net/brunette.m3u8
+Brunette,https://cdn.redtraffic.net/brunette.m3u8
 Blonde,https://live.adultiptv.net/blonde.m3u8
+Blonde,https://cdn.redtraffic.net/blonde.m3u8
 Gay,https://live.adultiptv.net/gay.m3u8
+Gay,http://play.iptvxxx.net/gay.m3u8
 Asian,https://live.adultiptv.net/asian.m3u8
 Arab,https://live.mycamtv.com/arab.m3u8
 Ebony,https://live.mycamtv.com/ebony.m3u8
@@ -31,6 +54,15 @@ White,https://live.mycamtv.com/white.m3u8
 Squirt,https://live.mycamtv.com/squirt.m3u8
 Skinny,https://live.mycamtv.com/skinny.m3u8
 Medium,https://live.mycamtv.com/medium.m3u8
+MyCamTV MILF,https://live.mycamtv.com/milf.m3u8
+MyCamTV Mature,https://live.mycamtv.com/bigtits.m3u8
+MyCamTV Asian Girls,https://live.mycamtv.com/asian.m3u8
+MyCamTV Brunette Girls,https://live.mycamtv.com/brunette.m3u8
+MyCamTV Latina Girls,https://live.mycamtv.com/latina.m3u8
+MyCamTV Blonde Girls,https://live.mycamtv.com/blonde.m3u8
+MyCamTV Anal,https://live.mycamtv.com/anal.m3u8
+MyCamTV Big Ass Girls,https://live.mycamtv.com/bigass.m3u8
+MyCamTV Blowjob,https://live.mycamtv.com/blowjob.m3u8
 成人高清HEVC,#genre#
 Desire,http://88.212.7.11/live/test_desire_hd_hevc/playlist.m3u8
 Brazzers,http://88.212.7.11/live/test_brazzers_hd_hevc/playlist.m3u8
