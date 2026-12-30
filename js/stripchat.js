@@ -15,22 +15,47 @@ const CLASSES=[["女主播","girls"],["情侣","couples"],["strips","strips"]];
 const TAGS=[["全部",""],["中国","tagLanguageChinese"],["亚洲","ethnicityAsian"],["日本","tagLanguageJapanese"],["韩国","tagLanguageKorean"],["越南","tagLanguageVietnamese"],["泰国","tagLanguageThai"],["白人","ethnicityWhite"],["拉丁","ethnicityLatino"],["黑人","ethnicityEbony"],["印度","ethnicityIndian"],["新主播","autoTagNew"],["青年","ageYoung"],["VR","autoTagVr"],["互动玩具","autoTagInteractiveToy"],["Cosplay","doCosplay"]];
 const SORTS=[["人气","viewersRating"],["推荐","stripRanking"]];
 function headers(){return {"User-Agent":UA,"Accept":"application/json","Accept-Language":"zh-CN,zh;q=0.9","Accept-Encoding":"identity","Referer":goodHost+"/"};}
-async function api(path,timeout){
-  let err=null; const hosts=[goodHost].concat(HOSTS.filter(h=>h!==goodHost));
-  for(const h of hosts){
-    try{ const t=await http(h+path,{headers:headers(),timeout:timeout||5000});
-      const j=JSON.parse(t); goodHost=h; return j;
-    }catch(e){ err=e; lastDiag=h+" "+String(e&&e.message||e).slice(0,80); }
+// 备用域名自动测速: zh/stripchat/stripol 新壳并行竞速硬截止取最快胜出并
+// 记住 goodHost; 旧壳串行短超时。make(host,ms) 返回解析后的 JSON。
+async function raceHosts(make,timeout){
+  const budget=timeout||5000, deadline=Date.now()+budget;
+  const hosts=[goodHost].concat(HOSTS.filter(h=>h!==goodHost));
+  const attempt=async(h,ms)=>{
+    try{ return {host:h,json:await make(h,ms)}; }
+    catch(e){ lastDiag=h+" "+String(e&&e.message||e).slice(0,80); throw e; }
+  };
+  if(!isLegacy()){
+    const attempts=hosts.slice(0,3).map(h=>attempt(h,budget));
+    const winner=await new Promise(resolve=>{
+      let settled=0,lastErr=null,done=false;
+      const timer=setTimeout(()=>{if(!done){done=true;resolve({err:lastErr||new Error("竞速超时")});}},budget);
+      attempts.forEach(p=>{p.then(r=>{if(!done){done=true;clearTimeout(timer);resolve(r);}},
+        e=>{lastErr=e;settled++;if(settled>=attempts.length&&!done){done=true;clearTimeout(timer);resolve({err:lastErr});}});});
+    });
+    if(winner&&winner.json){goodHost=winner.host;return winner.json;}
+    throw (winner&&winner.err)||new Error("api fail");
+  }
+  let err=null;
+  for(let i=0;i<hosts.length;i++){
+    const remain=deadline-Date.now(); if(remain<700)break;
+    try{ const r=await attempt(hosts[i],Math.max(700,i===0?remain:Math.min(remain,3500)));
+      goodHost=r.host; return r.json;
+    }catch(e){ err=e; }
   } throw err||new Error("api fail");
 }
+async function api(path,timeout){
+  return raceHosts(async(h,ms)=>{
+    const t=await http(h+path,{headers:Object.assign(headers(),{"Referer":h+"/"}),timeout:ms});
+    return JSON.parse(t);
+  },timeout);
+}
 async function apiPost(path,body,timeout){
-  let err=null; const hosts=[goodHost].concat(HOSTS.filter(h=>h!==goodHost));
-  for(const h of hosts){
-    try{ const t=await http(h+path,{method:"post",body:JSON.stringify(body),
-        headers:Object.assign(headers(),{"Content-Type":"application/json","Origin":h,"Referer":h+"/strips"}),timeout:timeout||5000});
-      const j=JSON.parse(t); goodHost=h; return j;
-    }catch(e){ err=e; lastDiag=h+" "+String(e&&e.message||e).slice(0,80); }
-  } throw err||new Error("api fail");
+  // strips payload 为无状态游标, 同体竞速取胜出批的 payload 继续
+  return raceHosts(async(h,ms)=>{
+    const t=await http(h+path,{method:"post",body:JSON.stringify(body),
+      headers:Object.assign(headers(),{"Content-Type":"application/json","Origin":h,"Referer":h+"/strips"}),timeout:ms});
+    return JSON.parse(t);
+  },timeout);
 }
 // strips 游标链缓存: {page, payload, watched[], pages:{pg:list}}
 let stripsChain=null;
