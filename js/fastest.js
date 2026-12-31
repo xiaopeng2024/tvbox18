@@ -148,6 +148,8 @@ const logic={
     let key=i<0?(winner?winner.key:""):t.slice(0,i);
     let realTid=i<0?t:t.slice(i+2);
     let s=byKey(key);
+    if(winner&&s.key===winner.key&&realTid===raceTid&&String(pg)==="1"&&raceList&&validList(raceList))
+      return mapList(s.key,raceList);
     try{
       const r=await app(s).categoryContent(realTid,pg,filter,extend);
       if(validList(r)||String(pg)!=="1") return mapList(s.key,r);
