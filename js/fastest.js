@@ -7,7 +7,7 @@ import C0 from "./huangguo.js";
 import C1 from "./xiaobing.js";
 import C2 from "./stripchat.js";
 const SRC=[{key:"huangguo",name:"黄果短剧",Cls:C0},{key:"xiaobing",name:"大肥鱼短剧",Cls:C1},{key:"stripchat",name:"ST站在线直播-翻墙",Cls:C2}];
-const BATCH=5, DEADLINE=4500, TTL=600000;
+const BATCH=5, DEADLINE=3000, TTL=600000;
 let winner=null, winnerAt=0, raceList=null, raceTid="", lastErr="";
 const apps={};
 function app(s){ if(!apps[s.key]){ try{apps[s.key]=new s.Cls();}catch(e){apps[s.key]=null;} } return apps[s.key]; }
