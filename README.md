@@ -2,7 +2,9 @@
 
 TVBox/CatVod 配置（18 源专用仓库）。配置地址用 jsDelivr commit 锁定版，见最新提交。
 
-## 源（3 个，2026-12-30 更新）
+## 源（4 个，2026-12-31 更新）
+
+0. ⚡自动最快 — 分批竞速下面3源分类加载、首个返回真实列表者接管分类/搜索/详情/播放，记10分钟、失败自动换源。
 
 1. 黄果短剧（dwe1.ynnaguvm.cc，备用 91e8b.ynnaguvm.cc/huangguoai.com/huangguo88.pages.dev 自动测速）— 首页/黄果原创/AI短剧/AI漫剧/专题/排行榜，热门标签筛选；视频/封面解析参考 huangguoai 模块（playback 接口直链、封面 AES-CBC 本地代理解密）。
 2. ST站在线直播-翻墙（Stripchat，zh.stripchat.com，备用 stripchat.com/zh.stripol.com）— 直播源：女主播/情侣/strips 三大类（strips 为竖屏滑动直播流，游标聚合 24/页），标签（中国/亚洲/日本/韩国等）+排序筛选嵌套；游客可播。播放经本地 proxy 改写 Mouflon 播放列表（standard 非低延迟、分片 token 解码成真地址）后下发，多清晰度选集。
